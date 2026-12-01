@@ -1,5 +1,4 @@
 https://raw.githubusercontent.com/ph00lt0/blocklist/master/domains.txt
-https://badblock.celenity.dev/abp/badblock_plus.txt
-https://raw.githubusercontent.com/cbuijs/accomplist/refs/heads/main/anti-track/adblock.txt
+https://raw.githubusercontent.com/cbuijs/accomplist/refs/heads/main/anti-track/plain.black.domain.list
 https://v.firebog.net/hosts/Prigent-Ads.txt
 https://v.firebog.net/hosts/Prigent-Crypto.txt
