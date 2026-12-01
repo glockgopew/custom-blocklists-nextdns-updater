@@ -30,20 +30,12 @@ jobs:
           NEXTDNS_ACCOUNT_3_API_KEY: ${{ secrets.NEXTDNS_ACCOUNT_3_API_KEY }}
           NEXTDNS_ACCOUNT_4_API_KEY: ${{ secrets.NEXTDNS_ACCOUNT_4_API_KEY }}
           NEXTDNS_ACCOUNT_5_API_KEY: ${{ secrets.NEXTDNS_ACCOUNT_5_API_KEY }}
-          TARGET_PROFILES: ${{ secrets.TARGET_PROFILES }}
+          TARGET_PROFILES: ${{ vars.TARGET_PROFILES }}
         run: |
           if [ -z "$TARGET_PROFILES" ]; then
-            echo "::error::TARGET_PROFILES secret is not set or empty."
+            echo "::error::TARGET_PROFILES variable is not set or empty."
             exit 1
           fi
-
-          # Convert comma-separated IDs (e.g. bc62c2,e2e3be) into a regex: ^(bc62c2|e2e3be)$
-          clean_targets=$(echo "$TARGET_PROFILES" | tr -d '[:space:]' | sed 's/^,*//; s/,*$//; s/,\+/|/g')
-          if [ -z "$clean_targets" ]; then
-            echo "::error::No valid profile IDs found in TARGET_PROFILES."
-            exit 1
-          fi
-          TARGET_REGEX="^(${clean_targets})$"
 
           LISTS_FILE="blocklists.txt"
 
@@ -69,7 +61,6 @@ jobs:
           # Download each blocklist URL and merge
           url_index=1
           while IFS= read -r url || [ -n "$url" ]; do
-            # Skip empty lines and comments
             url=$(echo "$url" | sed 's/[[:space:]]*$//' | sed 's/^[[:space:]]*//')
             [ -z "$url" ] && continue
             case "$url" in \#*) continue;; esac
@@ -120,9 +111,16 @@ jobs:
             export NEXTDNS_API_KEY="$api_key_value"
 
             echo "Fetching target profiles for account $account_num..."
-            profiles=$(nextdnsctl profile-list 2>/dev/null \
-              | grep -oP '^[a-z0-9]+(?=:)' \
-              | grep -E "$TARGET_REGEX" || true)
+            profiles=$(nextdnsctl --json profile list | python3 -c '
+          import json, os, sys
+          targets = {t.strip().lower() for t in os.environ["TARGET_PROFILES"].split(",") if t.strip()}
+          data = json.load(sys.stdin)
+          items = data if isinstance(data, list) else data.get("profiles", [])
+          for p in items:
+              pid = str(p.get("id", "")).strip()
+              if pid.lower() in targets:
+                  print(pid)
+          ')
 
             if [ -z "$profiles" ]; then
               echo "No target profiles found on account $account_num, skipping."
@@ -141,7 +139,7 @@ jobs:
 
               # Step 1: Export current denylist and find stale entries
               echo "Exporting current denylist..."
-              if nextdnsctl denylist export "$profile" 2>/dev/null \
+              if nextdnsctl -p "$profile" denylist export \
                 | sed 's/#.*//' \
                 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' \
                 | grep -v '^$' \
@@ -154,7 +152,7 @@ jobs:
 
                 if [ "$stale_count" -gt 0 ]; then
                   echo "Found $stale_count stale domain(s) to remove"
-                  if xargs -r nextdnsctl denylist remove "$profile" < "$STALE_FILE" 2>&1; then
+                  if xargs -r nextdnsctl -p "$profile" denylist remove < "$STALE_FILE" 2>&1; then
                     echo "✓ Removed $stale_count stale domain(s)"
                   else
                     echo "::warning::Some stale domains may not have been removed for profile $profile"
@@ -168,7 +166,7 @@ jobs:
 
               # Step 2: Import (delta-aware, only adds missing domains)
               echo "Importing blocklist..."
-              if nextdnsctl denylist import "$profile" "$COMBINED_RAW" 2>&1; then
+              if nextdnsctl -p "$profile" denylist import "$COMBINED_RAW" --skip-invalid 2>&1; then
                 echo "✓ Import completed for profile: $profile"
               else
                 echo "✗ Failed to import for profile: $profile"
