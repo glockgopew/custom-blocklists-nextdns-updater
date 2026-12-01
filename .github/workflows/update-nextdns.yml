@@ -81,12 +81,49 @@ jobs:
           echo ""
           echo "Combined raw blocklist: $(wc -l < "$COMBINED_RAW") total lines"
 
-          # Normalize: strip inline comments, trim whitespace, drop empty lines, sort+dedup
+          # Normalize plain, hosts, and adblock (||domain^) into a clean plain-domain file
           CLEAN_FILE="$TEMP_DIR/blocklist_clean.txt"
-          sed 's/#.*//' "$COMBINED_RAW" \
-            | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' \
-            | grep -v '^$' \
-            | sort -u > "$CLEAN_FILE"
+          python3 - "$COMBINED_RAW" "$CLEAN_FILE" << 'EOF'
+          import re, sys
+
+          raw_path, clean_path = sys.argv[1], sys.argv[2]
+          domain_re = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$")
+          host_ips = {"0.0.0.0", "127.0.0.1", "::", "::1"}
+          skip_hosts = {"localhost", "localhost.localdomain", "local", "broadcasthost", "ip6-localhost", "ip6-loopback"}
+          domains = set()
+
+          with open(raw_path, "r", encoding="utf-8", errors="ignore") as f:
+              for line in f:
+                  line = line.strip()
+                  if not line or line.startswith(("#", "!", ";", "[", "@@")):
+                      continue
+                  line = line.split("#", 1)[0].strip()
+                  if not line:
+                      continue
+
+                  # Hosts format: 0.0.0.0 example.com
+                  parts = line.split()
+                  if len(parts) >= 2 and parts[0] in host_ips:
+                      candidate = parts[1].lower().rstrip(".")
+                  # Adblock domain format: ||example.com^ (skip modifiers/wildcards/paths)
+                  elif line.startswith("||"):
+                      if any(c in line for c in ("$", "/", "*", "?")):
+                          continue
+                      candidate = line[2:].rstrip("^").lower().rstrip(".")
+                  else:
+                      if any(c in line for c in ("$", "/", "*", "?", " ")):
+                          continue
+                      candidate = line.lower().rstrip(".")
+
+                  if candidate in skip_hosts:
+                      continue
+                  if domain_re.match(candidate):
+                      domains.add(candidate)
+
+          with open(clean_path, "w", encoding="utf-8") as out:
+              for d in sorted(domains):
+                  out.write(d + "\n")
+          EOF
 
           CLEAN_COUNT=$(wc -l < "$CLEAN_FILE")
           echo "✓ Normalized combined blocklist: $CLEAN_COUNT unique domains"
@@ -142,6 +179,7 @@ jobs:
               if nextdnsctl -p "$profile" denylist export \
                 | sed 's/#.*//' \
                 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' \
+                | tr '[:upper:]' '[:lower:]' \
                 | grep -v '^$' \
                 | sort -u > "$TEMP_DIR/current_${profile}.txt"; then
 
@@ -152,7 +190,7 @@ jobs:
 
                 if [ "$stale_count" -gt 0 ]; then
                   echo "Found $stale_count stale domain(s) to remove"
-                  if xargs -r nextdnsctl -p "$profile" denylist remove < "$STALE_FILE" 2>&1; then
+                  if xargs -r -n 500 nextdnsctl -p "$profile" denylist remove < "$STALE_FILE" 2>&1; then
                     echo "✓ Removed $stale_count stale domain(s)"
                   else
                     echo "::warning::Some stale domains may not have been removed for profile $profile"
@@ -164,9 +202,9 @@ jobs:
                 echo "::warning::Failed to export denylist for profile $profile, skipping cleanup"
               fi
 
-              # Step 2: Import (delta-aware, only adds missing domains)
+              # Step 2: Import normalized plain-domain list
               echo "Importing blocklist..."
-              if nextdnsctl -p "$profile" denylist import "$COMBINED_RAW" --skip-invalid 2>&1; then
+              if nextdnsctl -p "$profile" denylist import "$CLEAN_FILE" --format plain --skip-invalid 2>&1; then
                 echo "✓ Import completed for profile: $profile"
               else
                 echo "✗ Failed to import for profile: $profile"
