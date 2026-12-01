@@ -30,8 +30,21 @@ jobs:
           NEXTDNS_ACCOUNT_3_API_KEY: ${{ secrets.NEXTDNS_ACCOUNT_3_API_KEY }}
           NEXTDNS_ACCOUNT_4_API_KEY: ${{ secrets.NEXTDNS_ACCOUNT_4_API_KEY }}
           NEXTDNS_ACCOUNT_5_API_KEY: ${{ secrets.NEXTDNS_ACCOUNT_5_API_KEY }}
-          TARGET_PROFILES: '^(bc62c2|e2e3be)$'
+          TARGET_PROFILES: ${{ secrets.TARGET_PROFILES }}
         run: |
+          if [ -z "$TARGET_PROFILES" ]; then
+            echo "::error::TARGET_PROFILES secret is not set or empty."
+            exit 1
+          fi
+
+          # Convert comma-separated IDs (e.g. bc62c2,e2e3be) into a regex: ^(bc62c2|e2e3be)$
+          clean_targets=$(echo "$TARGET_PROFILES" | tr -d '[:space:]' | sed 's/^,*//; s/,*$//; s/,\+/|/g')
+          if [ -z "$clean_targets" ]; then
+            echo "::error::No valid profile IDs found in TARGET_PROFILES."
+            exit 1
+          fi
+          TARGET_REGEX="^(${clean_targets})$"
+
           LISTS_FILE="blocklists.txt"
 
           if [ ! -f "$LISTS_FILE" ]; then
@@ -109,10 +122,10 @@ jobs:
             echo "Fetching target profiles for account $account_num..."
             profiles=$(nextdnsctl profile-list 2>/dev/null \
               | grep -oP '^[a-z0-9]+(?=:)' \
-              | grep -E "$TARGET_PROFILES" || true)
+              | grep -E "$TARGET_REGEX" || true)
 
             if [ -z "$profiles" ]; then
-              echo "No target profiles (bc62c2, e2e3be) found on account $account_num, skipping."
+              echo "No target profiles found on account $account_num, skipping."
               account_num=$((account_num + 1))
               continue
             fi
