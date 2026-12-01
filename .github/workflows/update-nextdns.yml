@@ -23,13 +23,14 @@ jobs:
       - name: Install nextdnsctl
         run: pip install nextdnsctl
 
-      - name: Update denylist for all accounts
+      - name: Update denylist for target profiles
         env:
           NEXTDNS_ACCOUNT_1_API_KEY: ${{ secrets.NEXTDNS_ACCOUNT_1_API_KEY }}
           NEXTDNS_ACCOUNT_2_API_KEY: ${{ secrets.NEXTDNS_ACCOUNT_2_API_KEY }}
           NEXTDNS_ACCOUNT_3_API_KEY: ${{ secrets.NEXTDNS_ACCOUNT_3_API_KEY }}
           NEXTDNS_ACCOUNT_4_API_KEY: ${{ secrets.NEXTDNS_ACCOUNT_4_API_KEY }}
           NEXTDNS_ACCOUNT_5_API_KEY: ${{ secrets.NEXTDNS_ACCOUNT_5_API_KEY }}
+          TARGET_PROFILES: '^(bc62c2|e2e3be)$'
         run: |
           LISTS_FILE="blocklists.txt"
 
@@ -105,16 +106,18 @@ jobs:
 
             export NEXTDNS_API_KEY="$api_key_value"
 
-            echo "Fetching all profiles for account $account_num..."
-            profiles=$(nextdnsctl profile-list 2>/dev/null | grep -oP '^[a-z0-9]+(?=:)' | grep -v '^$')
+            echo "Fetching target profiles for account $account_num..."
+            profiles=$(nextdnsctl profile-list 2>/dev/null \
+              | grep -oP '^[a-z0-9]+(?=:)' \
+              | grep -E "$TARGET_PROFILES" || true)
 
             if [ -z "$profiles" ]; then
-              echo "::warning::No profiles found for account $account_num"
+              echo "No target profiles (bc62c2, e2e3be) found on account $account_num, skipping."
               account_num=$((account_num + 1))
               continue
             fi
 
-            echo "Found profiles:"
+            echo "Matched target profiles:"
             echo "$profiles"
             echo ""
 
@@ -163,9 +166,9 @@ jobs:
             done
 
             if [ $account_failed -eq 0 ]; then
-              echo "✓ All profiles updated successfully for account $account_num!"
+              echo "✓ Target profiles updated successfully for account $account_num!"
             else
-              echo "✗ Some profiles failed for account $account_num"
+              echo "✗ Some target profiles failed for account $account_num"
             fi
 
             account_num=$((account_num + 1))
